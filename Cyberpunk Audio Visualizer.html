@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cyberpunk Audio Visualizer</title>
+    <style>
+        /* --- CSS Reset & Base --- */
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #000;
+            /* 背景：ダークグレーから黒への放射状グラデーション */
+            background: radial-gradient(circle at center, #1a1a2e 0%, #000000 100%);
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            color: #ffffff;
+            user-select: none;
+        }
+
+        /* --- Canvas Container --- */
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            display: block;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+        }
+
+        /* --- UI Overlay --- */
+        #ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 10;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            pointer-events: none; /* UI要素以外はクリック透過 */
+        }
+
+        /* --- Glassmorphism Panel / Upload Button --- */
+        .glass-panel {
+            pointer-events: auto;
+            background: rgba(0, 20, 40, 0.4);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid rgba(0, 255, 255, 0.3);
+            border-left: 4px solid #00ffff;
+            padding: 20px;
+            border-radius: 4px;
+            box-shadow: 0 0 15px rgba(0, 255, 255, 0.1);
+            transition: all 0.3s ease;
+            max-width: 300px;
+        }
+
+        .glass-panel:hover {
+            box-shadow: 0 0 25px rgba(0, 255, 255, 0.2);
+            border-color: rgba(0, 255, 255, 0.8);
+        }
+
+        h1 {
+            margin: 0 0 10px 0;
+            font-size: 1.2rem;
+            font-weight: 200;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            color: #00ffff;
+            text-shadow: 0 0 5px #00ffff;
+        }
+
+        p {
+            margin: 0 0 15px 0;
+            font-size: 0.85rem;
+            color: #ccc;
+            line-height: 1.4;
+        }
+
+        /* --- Custom File Input --- */
+        .file-upload-wrapper {
+            position: relative;
+            overflow: hidden;
+            display: inline-block;
+        }
+
+        .btn-upload {
+            border: 1px solid #ff00ff;
+            color: #ff00ff;
+            background-color: transparent;
+            padding: 10px 20px;
+            font-size: 0.9rem;
+            font-weight: bold;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 0 5px rgba(255, 0, 255, 0.2);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .btn-upload::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: -100%;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(90deg, transparent, rgba(255, 0, 255, 0.2), transparent);
+            transition: 0.5s;
+        }
+
+        .btn-upload:hover {
+            background-color: rgba(255, 0, 255, 0.1);
+            box-shadow: 0 0 15px rgba(255, 0, 255, 0.6);
+            text-shadow: 0 0 5px #ff00ff;
+        }
+
+        .btn-upload:hover::before {
+            left: 100%;
+        }
+
+        /* Hide the actual input */
+        #audio-input {
+            position: absolute;
+            font-size: 100px;
+            right: 0;
+            top: 0;
+            opacity: 0;
+            cursor: pointer;
+        }
+
+        /* --- Status Text --- */
+        #status-text {
+            margin-top: 10px;
+            font-size: 0.8rem;
+            color: #00ffff;
+            min-height: 1.2em;
+        }
+
+        /* --- Footer Info --- */
+        #footer-info {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            text-align: right;
+            color: rgba(255, 255, 255, 0.3);
+            font-size: 0.7rem;
+            pointer-events: none;
+            z-index: 5;
+        }
+    </style>
+    
+    <!-- Import Map: This fixes the "Failed to resolve module specifier 'three'" error -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <div class="glass-panel">
+            <h1>Audio Visualizer</h1>
+            <p>Upload an audio file (MP3/WAV) to initialize the system.</p>
+            
+            <div class="file-upload-wrapper">
+                <button class="btn-upload">
+                    Initialize System / Upload File
+                    <input type="file" id="audio-input" accept="audio/*">
+                </button>
+            </div>
+            <div id="status-text">WAITING FOR INPUT...</div>
+        </div>
+    </div>
+
+    <div id="footer-info">
+        SYSTEM: THREE.JS R160<br>
+        RENDER: POST-PROCESSING BLOOM<br>
+        MODE: INTERACTIVE
+    </div>
+
+    <div id="canvas-container"></div>
+
+    <!-- Import Three.js and Addons using the Import Map aliases -->
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+        // --- Configuration Constants ---
+        const COLORS = {
+            CYAN: 0x00ffff,
+            MAGENTA: 0xff00ff,
+            DARK: 0x111111
+        };
+
+        // --- Global Variables ---
+        let scene, camera, renderer, composer, controls;
+        let mainSphere, innerCore, particleSystem;
+        let analyser, dataArray;
+        let audioContext, audioSource;
+        let isAudioPlaying = false;
+        
+        // Geometry References for deformation
+        let mainSphereOriginalPositions;
+        
+        // --- Initialization ---
+        function init() {
+            // 1. Scene Setup
+            scene = new THREE.Scene();
+            // Fog for depth
+            scene.fog = new THREE.FogExp2(0x000000, 0.02);
+
+            // 2. Camera Setup
+            camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 0, 40);
+
+            // 3. Renderer Setup
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            // Tone mapping for better bloom handling
+            renderer.toneMapping = THREE.ReinhardToneMapping;
+            document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+            // 4. Orbit Controls
+            controls = new OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.autoRotate = true;
+            controls.autoRotateSpeed = 0.5;
+
+            // 5. Post-Processing (Bloom)
+            const renderScene = new RenderPass(scene, camera);
+            
+            // Resolution, Strength, Radius, Threshold
+            const bloomPass = new UnrealBloomPass(
+                new THREE.Vector2(window.innerWidth, window.innerHeight),
+                2.5,  // Strength: High for neon look
+                0.4,  // Radius
+                0.0   // Threshold: 0 to make everything glow if it has color
+            );
+
+            composer = new EffectComposer(renderer);
+            composer.addPass(renderScene);
+            composer.addPass(bloomPass);
+
+            // 6. Create Objects
+            createMainSphere();
+            createInnerCore();
+            createParticles();
+            createLighting();
+
+            // 7. Event Listeners
+            window.addEventListener('resize', onWindowResize);
+            document.getElementById('audio-input').addEventListener('change', handleFileUpload);
+            
+            // Start Animation Loop
+            animate();
+        }
+
+        // --- Object Creation ---
+
+        function createMainSphere() {
+            // High detail Icosahedron for spiky deformation
+            const geometry = new THREE.IcosahedronGeometry(10, 4); // Radius 10, Detail 4
+            
+            // Material: Wireframe with Emissive color
+            const material = new THREE.MeshStandardMaterial({
+                color: 0x000000,
+                wireframe: true,
+                emissive: COLORS.CYAN,
+                emissiveIntensity: 0.5,
+                roughness: 0.1,
+                metalness: 0.9
+            });
+
+            mainSphere = new THREE.Mesh(geometry, material);
+            scene.add(mainSphere);
+
+            // Store original positions for calculating deformation
+            mainSphereOriginalPositions = geometry.attributes.position.array.slice();
+        }
+
+        function createInnerCore() {
+            const geometry = new THREE.SphereGeometry(6, 32, 32);
+            const material = new THREE.MeshBasicMaterial({
+                color: COLORS.MAGENTA,
+                transparent: true,
+                opacity: 0.9,
+            });
+            
+            innerCore = new THREE.Mesh(geometry, material);
+            scene.add(innerCore);
+        }
+
+        function createParticles() {
+            const particleCount = 2000;
+            const geometry = new THREE.BufferGeometry();
+            const positions = [];
+            const colors = [];
+
+            const color1 = new THREE.Color(COLORS.CYAN);
+            const color2 = new THREE.Color(COLORS.MAGENTA);
+
+            for (let i = 0; i < particleCount; i++) {
+                // Random position in a larger sphere around the center
+                const r = 20 + Math.random() * 60;
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+
+                const x = r * Math.sin(phi) * Math.cos(theta);
+                const y = r * Math.sin(phi) * Math.sin(theta);
+                const z = r * Math.cos(phi);
+
+                positions.push(x, y, z);
+
+                // Mix colors randomly
+                const mixedColor = Math.random() > 0.5 ? color1 : color2;
+                colors.push(mixedColor.r, mixedColor.g, mixedColor.b);
+            }
+
+            geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+            geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+
+            const material = new THREE.PointsMaterial({
+                size: 0.3,
+                vertexColors: true,
+                blending: THREE.AdditiveBlending,
+                transparent: true,
+                opacity: 0.8
+            });
+
+            particleSystem = new THREE.Points(geometry, material);
+            scene.add(particleSystem);
+        }
+
+        function createLighting() {
+            const ambientLight = new THREE.AmbientLight(0x404040);
+            scene.add(ambientLight);
+
+            const pointLight = new THREE.PointLight(0xffffff, 1);
+            pointLight.position.set(20, 20, 20);
+            scene.add(pointLight);
+        }
+
+        // --- Audio Handling ---
+
+        function handleFileUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const statusText = document.getElementById('status-text');
+            statusText.innerText = "LOADING AUDIO DATA...";
+            statusText.style.color = "#ffff00";
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                initAudio(e.target.result);
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function initAudio(arrayBuffer) {
+            if (audioContext) audioContext.close();
+            
+            audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            
+            audioContext.decodeAudioData(arrayBuffer, function(buffer) {
+                if (audioSource) audioSource.disconnect();
+                
+                audioSource = audioContext.createBufferSource();
+                audioSource.buffer = buffer;
+                audioSource.loop = true;
+
+                analyser = audioContext.createAnalyser();
+                analyser.fftSize = 2048; // Higher resolution for smoother spikes
+                
+                audioSource.connect(analyser);
+                analyser.connect(audioContext.destination);
+                
+                dataArray = new Uint8Array(analyser.frequencyBinCount);
+                
+                audioSource.start(0);
+                isAudioPlaying = true;
+                
+                document.getElementById('status-text').innerText = "SYSTEM ACTIVE // PLAYING";
+                document.getElementById('status-text').style.color = "#00ffff";
+            });
+        }
+
+        // --- Animation Loop ---
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // 1. Audio Data Analysis
+            let bass = 0, mid = 0, treble = 0;
+            let avgVolume = 0;
+
+            if (isAudioPlaying && analyser) {
+                analyser.getByteFrequencyData(dataArray);
+
+                // Calculate frequency bands averages
+                const bufferLength = analyser.frequencyBinCount;
+                
+                // Bass (Lower 10%)
+                const bassEnd = Math.floor(bufferLength * 0.1);
+                for(let i = 0; i < bassEnd; i++) bass += dataArray[i];
+                bass = bass / bassEnd;
+
+                // Mid (Next 40%)
+                const midEnd = Math.floor(bufferLength * 0.5);
+                for(let i = bassEnd; i < midEnd; i++) mid += dataArray[i];
+                mid = mid / (midEnd - bassEnd);
+
+                // Treble (Upper 50%)
+                for(let i = midEnd; i < bufferLength; i++) treble += dataArray[i];
+                treble = treble / (bufferLength - midEnd);
+
+                avgVolume = (bass + mid + treble) / 3;
+            }
+
+            const time = performance.now() * 0.001;
+
+            // 2. Update Main Sphere (Spikes)
+            if (mainSphere) {
+                const positionAttribute = mainSphere.geometry.attributes.position;
+                const vertex = new THREE.Vector3();
+
+                // Normalize audio values for geometry manipulation (0.0 to 1.0)
+                const bassNorm = bass / 255;
+                const midNorm = mid / 255;
+                const trebleNorm = treble / 255;
+
+                for (let i = 0; i < positionAttribute.count; i++) {
+                    // Get original position
+                    const ox = mainSphereOriginalPositions[i * 3];
+                    const oy = mainSphereOriginalPositions[i * 3 + 1];
+                    const oz = mainSphereOriginalPositions[i * 3 + 2];
+
+                    vertex.set(ox, oy, oz);
+                    
+                    // Calculate Normal (direction from center since it's a sphere)
+                    const normal = vertex.clone().normalize();
+
+                    // Determine displacement based on vertex position (pseudo-mapping to frequency)
+                    // We map the vertex index to the frequency data array roughly
+                    // Using noise/sine to create "zones" that react differently
+                    
+                    let displacement = 0;
+                    
+                    // Complex noise function for spiky look
+                    const noise = Math.sin(vertex.x * 0.5 + time) * Math.cos(vertex.y * 0.5 + time);
+                    
+                    // React strongly to mid/treble for spikes
+                    if (isAudioPlaying) {
+                        // Use modulo to sample frequency array across the sphere surface
+                        const dataIndex = (i * 5) % (dataArray.length / 4); // Only use lower quarter of spectrum (more energy)
+                        const audioValue = dataArray ? dataArray[Math.floor(dataIndex)] / 255 : 0;
+                        
+                        // Spike logic: If audio value is high, push vertex out
+                        if (audioValue > 0.4) {
+                            displacement = audioValue * audioValue * 6.0 * (midNorm + trebleNorm);
+                        } else {
+                            displacement = Math.sin(time * 2 + i) * 0.2; // Idle breathing
+                        }
+                    } else {
+                        displacement = Math.sin(time + i * 0.1) * 0.5; // Idle
+                    }
+
+                    // Apply displacement along normal
+                    vertex.add(normal.multiplyScalar(displacement));
+
+                    positionAttribute.setXYZ(i, vertex.x, vertex.y, vertex.z);
+                }
+                
+                mainSphere.geometry.attributes.position.needsUpdate = true;
+                mainSphere.geometry.computeVertexNormals(); // Recompute for correct lighting
+
+                // Color pulsing based on Bass
+                const hue = (time * 0.1) % 1; // Slow rainbow shift base
+                mainSphere.material.emissive.setHSL(0.5 + bassNorm * 0.2, 1, 0.5); // Cyan to Blue/Purple
+                mainSphere.rotation.z += 0.002;
+                mainSphere.rotation.x += 0.001;
+            }
+
+            // 3. Update Inner Core (Heartbeat)
+            if (innerCore) {
+                const baseScale = 1;
+                let scale = baseScale;
+                
+                if (isAudioPlaying) {
+                    // Pulse with bass
+                    scale = baseScale + (bass / 255) * 1.5;
+                } else {
+                    scale = baseScale + Math.sin(time * 2) * 0.1;
+                }
+                
+                // Smooth lerp for scale
+                innerCore.scale.lerp(new THREE.Vector3(scale, scale, scale), 0.2);
+                
+                // Color shift
+                innerCore.material.color.setHSL(0.8 + (bass/255)*0.2, 1, 0.5); // Magenta range
+            }
+
+            // 4. Update Particles
+            if (particleSystem) {
+                particleSystem.rotation.y = time * 0.1;
+                // Expand particles slightly on beat
+                if (isAudioPlaying) {
+                    const expansion = 1 + (avgVolume / 255) * 0.2;
+                    particleSystem.scale.setScalar(expansion);
+                }
+            }
+
+            // 5. Camera Shake
+            if (isAudioPlaying && avgVolume > 180) { // Threshold for shake
+                const shakeIntensity = (avgVolume - 180) / 255 * 0.5;
+                camera.position.x += (Math.random() - 0.5) * shakeIntensity;
+                camera.position.y += (Math.random() - 0.5) * shakeIntensity;
+                camera.position.z += (Math.random() - 0.5) * shakeIntensity;
+            }
+
+            // Update Controls
+            controls.update();
+
+            // Render via Composer (for Bloom)
+            composer.render();
+        }
+
+        // --- Utilities ---
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // Start initialization
+        init();
+
+    </script>
+</body>
+</html>
